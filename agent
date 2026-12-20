@@ -1,0 +1,57 @@
+#!/bin/bash
+set -euo pipefail
+
+root="$(dirname "$(realpath "$0")")"
+case "${1:-}" in
+  -h|--help|help)
+    cat <<'HELP'
+Muse Glimmer 1.5 on Splash with fx
+
+  ./agent [args]          Set up if needed, start Splash, and open fx
+  ./agent serve [args]    Run the Splash server in the foreground
+  ./agent status          Show the model, acceleration and cache usage
+  ./agent stop            Save the latest prefixes and stop the server
+
+Set SPLASH_PORT to use a different port. Run ./agent serve --help for
+Splash server options, or ./agent -- --help for fx options.
+HELP
+    exit 0 ;;
+  status|stop) exec python3 "$root/scripts/agent.py" "$@" ;;
+  serve) shift ;;
+  *) exec python3 "$root/scripts/agent.py" run "$@" ;;
+esac
+
+if ! command -v splash >/dev/null; then
+  python3 "$root/scripts/agent.py" setup-splash
+  for dir in /opt/homebrew/bin /usr/local/bin; do
+    if [[ -x "$dir/splash" ]]; then
+      export PATH="$dir:$PATH"
+      break
+    fi
+  done
+  if ! command -v splash >/dev/null; then
+    echo "Splash is still not on PATH after installation." >&2
+    exit 1
+  fi
+fi
+
+if [[ -t 0 && "${_LOCAL_AGENT_CONFIRMED:-}" != "1" ]] &&
+   [[ " $* " != *" --help "* && " $* " != *" -h "* && " $* " != *" --version "* ]]; then
+  python3 "$root/scripts/agent.py" confirm-model
+fi
+
+# Use local weights only when the entire set is available.
+dir="$HOME/Library/Application Support/local-agent/glimmer_1_5"
+target="$dir/model/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+vision="$dir/model/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"
+if [[ -f "$target" && -f "$vision" &&
+      -f "$dir/assistant/config.json" && -f "$dir/assistant/model.safetensors" ]]; then
+  set -- --model-dir "$target" --mmproj "$vision" --draft-model "$dir/assistant" "$@"
+fi
+
+exec splash serve \
+  --model meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K \
+  --served-model-name glimmer_1_5 --announce-served-name \
+  --host 127.0.0.1 --idle-release off --persistent-cache \
+  --weights original --activations bf16 --kv-format int8 \
+  --verify-rows auto "$@"
